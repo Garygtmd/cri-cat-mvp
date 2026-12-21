@@ -1,0 +1,23 @@
+/* 猫前景。叠在树和摄像头预览前面，留在首次引导和加载遮罩后面。
+   摄像头预览是 50，引导是 80。若猫留在画布和按钮之间（以前是 4），
+   从左边走进来时会被左下角的摄像头黑框挡住。
+   不接收指针，拖拽、滚轮和按钮仍落在原来的地方。 */
+#cat-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 60;
+    pointer-events: none;
+    background: none;
+    overflow: hidden;
+}
+
+#cat-layer canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    pointer-events: none;
+    background: none;
+}
