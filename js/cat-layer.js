@@ -2,8 +2,9 @@
  * 猫前景。开场在画面外。
  * 双击，或连续两次轻点，才从左边走进来，走到树下，再站起来够高处。
  * 够完之后按动作图谱接到坐着、母鸡蹲、蜷缩睡觉。暂定的转移不写成已经定下的规则。
- * 点在猫身上、在猫身上滑动、空白处拖动转树，三者分开。
- * 猫层本身不接收指针。只有点中猫的不透明像素时，这次指针才不传给树。
+ * 双击后只操控猫，不再操控圣诞树。再双击，猫朝右离开，圣诞树才能再操控。
+ * 点在猫身上、在猫身上滑动，和空白处操作分开。
+ * 猫层本身不接收指针。猫在场时，画面上的拖动和滚轮也不再交给树。
  * 不做摄像头看向目标，不做语音，不水平翻转。
  * 坐着、母鸡蹲、够完后的树下站立、双眼眨眼时，目光缓慢看向鼠标或手指。
  */
@@ -42,13 +43,13 @@ const TAP_GAP = 48;
 
 /**
  * 角色比例对齐之后的整体缩小。
- * 各姿势仍按两眼间距对齐，再一起乘这个数。
- * 0.94 按约 300×505 的窄屏量过：脚在画面正中、脚底在高度 0.86 时，
- * 侧面行走四帧的尾巴和头都留在画面内，头那一侧留 8 像素。
- * 够高处先按身体高度占画面 0.58 算出一档，再乘这个数。
- * 这是量出来的系数，等把关。
+ * 正面姿势仍按两眼间距对齐；行走是侧面，rolePx 已按身高对齐坐姿。
+ * 桌面沿用 0.94。窄屏再缩小，让 iPhone 12（390×844）上坐姿大约占屏高两成，
+ * 行走整只留在画面内，并且和坐着、够高、睡觉看起来是同一只猫。
  */
 const SCENE_CAT_SHRINK = 0.94;
+const PHONE_CAT_SHRINK = 0.60;
+const PHONE_MAX_WALK_WIDTH = 0.88;
 
 const params = new URLSearchParams(location.search);
 const preview = params.get('cat');
@@ -76,6 +77,7 @@ let walkP = 0;
 let walkT0 = 0;
 let walkMs = 1;
 let walkFrame = 0;
+let leaveFromX = 0;
 let reachName = '';
 let reachStep = -1;
 let reachT0 = 0;
@@ -102,6 +104,7 @@ const api = {
     lookNy: 0,
     gazeOn: false,
     gazeIdleMs: GAZE_IDLE_MS,
+    treeLocked: false,
 };
 window.guoguoScene = api;
 
@@ -129,10 +132,14 @@ function publish() {
     } else if (node === 'stand') {
         catState = 'reachTree';
         phase = standPhase === 'afterReach' ? 'hold' : 'standing';
+    } else if (node === 'leave') {
+        catState = 'leaving';
+        phase = 'leaving';
     }
     api.catState = catState;
     api.phase = phase;
     api.node = node;
+    api.treeLocked = node !== 'outside';
     api.walkP = walkP;
     api.reachName = reachName;
     api.reachStep = reachStep;
@@ -249,27 +256,43 @@ function rolePxOf(nodeId) {
     return item.rolePx || 0;
 }
 
+function isPhoneViewport(vw, vh) {
+    return Math.min(vw, vh) <= 500 || vw <= 720;
+}
+
+function sceneShrink(vw, vh) {
+    return isPhoneViewport(vw, vh) ? PHONE_CAT_SHRINK : SCENE_CAT_SHRINK;
+}
+
 function layout() {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const reachTall = Math.max(1, reachAnchor.footY - reachAnchor.minY);
-    const reachScale = (vh * 0.58) / reachTall;
+    let reachScale = (vh * 0.58) / reachTall;
     const footY = vh * 0.86;
     const endX = vw * 0.5;
-    const walkScale = scaleFor('walk', reachScale);
+    let walkScale = scaleFor('walk', reachScale);
+    const walkW = Math.max(1, (walkAnchor.maxX - walkAnchor.minX) * walkScale);
+    const maxWalkW = vw * PHONE_MAX_WALK_WIDTH;
+    if (walkW > maxWalkW) {
+        reachScale *= maxWalkW / walkW;
+        walkScale = scaleFor('walk', reachScale);
+    }
     const startX = -16 - (walkAnchor.maxX - walkAnchor.footX) * walkScale;
-    return { reachScale, footY, startX, endX };
+    const leaveX = vw + 16 + walkAnchor.footX * walkScale;
+    return { reachScale, footY, startX, endX, leaveX };
 }
 
 function scaleFor(nodeId, reachScale) {
+    const shrink = sceneShrink(window.innerWidth, window.innerHeight);
     const metric = rolePxOf(nodeId);
     const reachMetric = rolePxOf('reach');
-    if (!metric || !reachMetric) return reachScale * SCENE_CAT_SHRINK;
-    return reachScale * (reachMetric / metric) * SCENE_CAT_SHRINK;
+    if (!metric || !reachMetric) return reachScale * shrink;
+    return reachScale * (reachMetric / metric) * shrink;
 }
 
 function anchorFor(url, nodeId) {
-    if (nodeId === 'walk') return walkAnchor;
+    if (nodeId === 'walk' || nodeId === 'leave') return walkAnchor;
     if (nodeId === 'stand' || nodeId === 'reach') return reachAnchor;
     if (nodeId === 'blink') return blinkAnchor;
     return ownAnchor[url];
@@ -350,6 +373,64 @@ function summon() {
     const { startX, endX } = layout();
     const distance = Math.max(1, endX - startX);
     walkMs = Math.min(4600, Math.max(2600, (distance / WALK_SPEED) * 1000));
+    publish();
+}
+
+function currentFootX(place) {
+    if (node === 'walk') {
+        return place.startX + (place.endX - place.startX) * Math.min(1, walkP);
+    }
+    if (node === 'leave') {
+        return leaveFromX + (place.leaveX - leaveFromX) * Math.min(1, walkP);
+    }
+    return place.endX;
+}
+
+function startLeaveWalk(now, place) {
+    walkP = 0;
+    walkFrame = 0;
+    walkT0 = now;
+    const distance = Math.max(1, place.leaveX - leaveFromX);
+    walkMs = Math.min(4600, Math.max(1800, (distance / WALK_SPEED) * 1000));
+}
+
+function finishLeave() {
+    node = 'outside';
+    standPhase = '';
+    fade = null;
+    clip = null;
+    walkP = 0;
+    walkFrame = 0;
+    leaveFromX = 0;
+    reachName = '';
+    reachStep = -1;
+    holdFrame = '';
+    publish();
+}
+
+function beginLeave(now) {
+    if (!ready || previewHold) return;
+    if (node === 'outside' || node === 'leave') return;
+    const place = layout();
+    leaveFromX = currentFootX(place);
+    const alreadyWalking = node === 'walk' && !fade;
+    fade = null;
+    clip = null;
+    standPhase = '';
+    holdFrame = '';
+    reachName = '';
+    reachStep = -1;
+    if (alreadyWalking) {
+        node = 'leave';
+        startLeaveWalk(now, place);
+        publish();
+        return;
+    }
+    const from = currentDesc(place.reachScale);
+    node = 'leave';
+    startFade(from, makeDesc('leave', 0, place.reachScale), now, () => {
+        startLeaveWalk(performance.now(), layout());
+    });
     publish();
 }
 
@@ -438,6 +519,7 @@ function beginClip(to, now) {
 
 function currentDesc(reachScale) {
     if (node === 'walk') return makeDesc('walk', walkFrame, reachScale);
+    if (node === 'leave') return makeDesc('leave', walkFrame, reachScale);
     if (node === 'reach') return makeDesc('reach', reachName === 'high' ? 2 : reachName === 'mid' ? 1 : 0, reachScale);
     if (node === 'blink' && clip && clip.phase === 'play') return makeDesc('blink', blinkIndex(performance.now()), reachScale);
     if (node === 'glass') return makeDesc('glass', 0, reachScale);
@@ -456,6 +538,14 @@ function applyEdge(edge, now) {
     }
     if (edge.id === 'summon') {
         summon();
+        return;
+    }
+    if (edge.id === 'dismiss') {
+        beginLeave(now);
+        return;
+    }
+    if (edge.id === 'leave-done') {
+        finishLeave();
         return;
     }
     if (edge.id === 'arrive') {
@@ -531,7 +621,7 @@ function advanceFade(now) {
 }
 
 function simulate(now) {
-    if (node === 'walk' && !fade) {
+    if ((node === 'walk' || node === 'leave') && !fade) {
         const u = Math.min(1, (now - walkT0) / walkMs);
         walkP = u;
         if (u < 1) {
@@ -551,6 +641,7 @@ function simulate(now) {
 function autoReady(trigger, now) {
     const span = timing();
     if (trigger === 'arrived') return node === 'walk' && walkP >= 1 && !fade;
+    if (trigger === 'left') return node === 'leave' && walkP >= 1 && !fade;
     if (trigger === 'reachFinished') return node === 'reach' && !fade && !reachAt((now - reachT0) / 1000);
     if (trigger === 'pauseAfterReach') {
         return node === 'stand' && standPhase === 'afterReach' && !fade && !clip
@@ -573,7 +664,7 @@ function poll(now) {
     advanceFade(now);
     advanceClip(now);
     if (previewHold || fade || clip) return;
-    const triggers = ['arrived', 'reachFinished', 'pauseAfterReach', 'idleSit', 'idleLoaf', 'sleptAWhile'];
+    const triggers = ['arrived', 'left', 'reachFinished', 'pauseAfterReach', 'idleSit', 'idleLoaf', 'sleptAWhile'];
     for (let i = 0; i < triggers.length; i += 1) {
         if (!autoReady(triggers[i], now)) continue;
         const edge = pickEdge(node, triggers[i], standPhase);
@@ -664,6 +755,11 @@ function buildLayers(now) {
         const u = Math.min(1, walkP);
         const x = place.startX + (place.endX - place.startX) * u;
         return [{ desc: makeDesc('walk', walkFrame, place.reachScale), x, y: place.footY, alpha: 1 }];
+    }
+    if (node === 'leave') {
+        const u = Math.min(1, walkP);
+        const x = leaveFromX + (place.leaveX - leaveFromX) * u;
+        return [{ desc: makeDesc('leave', walkFrame, place.reachScale), x, y: place.footY, alpha: 1 }];
     }
     if (node === 'reach') {
         const name = reachName || 'low';

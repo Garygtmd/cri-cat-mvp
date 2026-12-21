@@ -1,7 +1,7 @@
 /**
  * 界面：加载遮罩、上传按钮、首次引导、保存图片、快捷键、状态条。
  */
-import { STATE } from './config.js';
+import { STATE, treeControlsLocked } from './config.js';
 import { handleImageUpload } from './photos.js';
 import { saveImage } from './capture.js';
 import { isDemoMode } from './demo.js';
@@ -17,15 +17,21 @@ export function initUI() {
     debugEl = document.getElementById('debug-info');
     onboardingEl = document.getElementById('onboarding');
 
-    document.getElementById('file-input').addEventListener('change', handleImageUpload);
-    document.getElementById('folder-input').addEventListener('change', handleImageUpload);
-    document.getElementById('save-btn').addEventListener('click', onSave);
-    document.getElementById('help-btn').addEventListener('click', () => toggleOnboarding(true));
-    document.getElementById('onboarding-close').addEventListener('click', () => toggleOnboarding(false));
+    const fileInput = document.getElementById('file-input');
+    const folderInput = document.getElementById('folder-input');
+    const saveBtn = document.getElementById('save-btn');
+    const helpBtn = document.getElementById('help-btn');
+    const onboardingClose = document.getElementById('onboarding-close');
+
+    if (fileInput) fileInput.addEventListener('change', handleImageUpload);
+    if (folderInput) folderInput.addEventListener('change', handleImageUpload);
+    if (saveBtn) saveBtn.addEventListener('click', onSave);
+    if (helpBtn) helpBtn.addEventListener('click', () => toggleOnboarding(true));
+    if (onboardingClose) onboardingClose.addEventListener('click', () => toggleOnboarding(false));
 
     window.addEventListener('keydown', onKeyDown);
 
-    if (!isDemoMode() && !hasSeenOnboarding()) toggleOnboarding(true);
+    if (onboardingEl && !isDemoMode() && !hasSeenOnboarding()) toggleOnboarding(true);
 }
 
 /* ---------- 首次引导 ---------- */
@@ -99,10 +105,12 @@ function onKeyDown(e) {
             document.body.classList.toggle('debug-visible');
             break;
         case 't':
+            if (treeControlsLocked()) return;
             STATE.mode = 'TREE';
             STATE.focusTarget = null;
             break;
         case 's':
+            if (treeControlsLocked()) return;
             STATE.mode = 'SCATTER';
             STATE.focusTarget = null;
             break;

@@ -6,7 +6,7 @@
  * 放在 init() 里且没有兜底，模型下载一失败就永远停在 loading 界面。
  */
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
-import { CONFIG, STATE } from './config.js';
+import { CONFIG, STATE, treeControlsLocked } from './config.js';
 import { particleSystem } from './particle.js';
 import { setStatus, setDebug } from './ui.js';
 
@@ -32,6 +32,7 @@ let consecutiveErrors = 0;
 /** @returns {Promise<boolean>} 手势是否成功启用 */
 export async function initGestures() {
     video = document.getElementById('webcam');
+    if (!video) return false;
 
     try {
         const vision = await FilesetResolver.forVisionTasks(WASM_PATH);
@@ -139,6 +140,13 @@ function processGestures(result) {
     );
 
     const g = CONFIG.gestures;
+
+    // 猫在场时手势不再改树。检测还在跑，猫离开后立刻能再操控。
+    if (treeControlsLocked()) {
+        STATE.hand.detected = false;
+        setStatus('正在和猫玩 · 再双击让猫离开');
+        return;
+    }
 
     // 先判握拳：否则大拇指贴近食指时会被误判成「捏合」
     if (extensionRatio < g.fistExtensionRatio) {

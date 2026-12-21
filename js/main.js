@@ -1,7 +1,7 @@
 /**
  * 入口：按顺序搭好场景，先跑起渲染循环，再去后台加载手势模型。
  */
-import { CONFIG, STATE, applyQuality } from './config.js';
+import { CONFIG, STATE, applyQuality, treeControlsLocked } from './config.js';
 import { initScene, composer, controls, mainGroup, clock } from './scene.js';
 import { createTree, createDust, updateStar } from './tree.js';
 import { createSnow, updateSnow } from './snow.js';
@@ -57,6 +57,7 @@ function animate() {
     const dt = Math.min(clock.getDelta(), 0.1); // 切回标签页时 dt 会很大，钳一下防止粒子瞬移
 
     updateDemo(dt, pickRandomPhoto);
+    syncTreeControls();
     updateRotation(dt);
 
     // 必须在 updateParticles 之前刷新：FOCUS 模式要把世界坐标换算回 mainGroup
@@ -72,9 +73,18 @@ function animate() {
     composer.render();
 }
 
+/** 猫在场时锁住拖拽和滚轮，离开后再交回圣诞树。 */
+function syncTreeControls() {
+    const locked = treeControlsLocked();
+    controls.enableDamping = !locked;
+    if (controls.enabled === !locked) return;
+    controls.enabled = !locked;
+    if (locked) STATE.userControllingCamera = false;
+}
+
 /** 手势散开时由手的位置驱动旋转，否则缓慢自转。 */
 function updateRotation(dt) {
-    if (STATE.mode === 'SCATTER' && STATE.hand.detected) {
+    if (!treeControlsLocked() && STATE.mode === 'SCATTER' && STATE.hand.detected) {
         const targetY = STATE.hand.x * Math.PI * 0.9;
         const targetX = STATE.hand.y * Math.PI * 0.25;
         STATE.rotation.y += (targetY - STATE.rotation.y) * 3.0 * dt;

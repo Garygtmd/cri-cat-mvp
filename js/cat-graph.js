@@ -38,9 +38,17 @@ export const CAT_GRAPH = {
             id: 'walk',
             name: '行走',
             frames: [1, 2, 3, 4, 5, 6].map((i) => ({ url: walk6(i) })),
-            rolePx: 63.2,
+            rolePx: 99.7,
             asset: '已有',
-            note: 'walk6-1 到 walk6-6，前腿行走，朝右，不翻转。顺序 1→2→3→4→5→6→回到 1。每帧 320ms 暂定',
+            note: 'walk6 是侧面，两眼间距比正面短。rolePx 按行走身高对齐坐姿，避免走进画面时明显更大。六帧共用',
+        },
+        {
+            id: 'leave',
+            name: '离开',
+            frames: [1, 2, 3, 4, 5, 6].map((i) => ({ url: walk6(i) })),
+            scaleFrom: 'walk',
+            asset: '已有',
+            note: '仍用朝右的行走帧，从当前位置走到画面右侧外面。不水平翻转',
         },
         {
             id: 'stand',
@@ -297,19 +305,26 @@ export const CAT_GRAPH = {
             trigger: 'dragEmpty',
             when: '空白处按住拖动',
             tentative: false,
-            effect: 'tree',
-            note: '沿用已经定下的分工：只转树，不把这次拖动当成在逗猫。拖过的不算点击，也不算双击',
+            effect: 'keep',
+            note: '猫在场时空白处拖动不再转树。拖过的不算点击，也不算双击',
         },
         {
-            id: 'double-again',
+            id: 'dismiss',
             from: 'present',
-            to: 'present',
+            to: 'leave',
             trigger: 'doubleTap',
             when: '猫已经在场时再双击',
             tentative: false,
-            unsettled: true,
-            effect: 'keep',
-            note: '先保持现在的状态。仍未定成规则',
+            note: '猫离开画面。离开后才能再操控圣诞树',
+        },
+        {
+            id: 'leave-done',
+            from: 'leave',
+            to: 'outside',
+            trigger: 'left',
+            when: '走出画面右侧',
+            tentative: false,
+            note: '回到画面外。这时双击会再把猫叫回来',
         },
         {
             id: 'gaze',
@@ -332,7 +347,7 @@ export function nodeById(id) {
 function specificity(edge, nodeId) {
     if (edge.from === nodeId) return 3;
     if (Array.isArray(edge.from) && edge.from.includes(nodeId)) return 2;
-    if (edge.from === 'present' && nodeId !== 'outside') return 1;
+    if (edge.from === 'present' && nodeId !== 'outside' && nodeId !== 'leave') return 1;
     return -1;
 }
 

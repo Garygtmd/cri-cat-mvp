@@ -77,6 +77,11 @@ export const STATE = {
     userControllingCamera: false,  // 鼠标拖拽期间暂停自转
 };
 
+/** 猫在场或正在离开时，圣诞树不再接受拖拽、缩放、按键和手势。 */
+export function treeControlsLocked() {
+    return !!(window.guoguoScene && window.guoguoScene.treeLocked);
+}
+
 /**
  * 按设备能力挑一档画质，并把结果写回 CONFIG.particles。
  *
