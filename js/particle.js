@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js?v=split2';
 import { camera, mainGroup, clock } from './scene.js?v=split2';
 import { damp } from './utils.js?v=split2';
-import { photoTreeScale } from './tree-logic.js?v=pixel2';
+import { focusPhotoLayout, photoTreeScale } from './tree-logic.js?v=pixel4';
 
 /**
  * 复用的临时对象。
@@ -16,9 +16,30 @@ import { photoTreeScale } from './tree-logic.js?v=pixel2';
 const _tmpScale = new THREE.Vector3();
 const _tmpTarget = new THREE.Vector3();
 const _invMatrix = new THREE.Matrix4();
+const _focusForward = new THREE.Vector3();
 
-/** FOCUS 模式下被选中照片飞到的位置（世界坐标）。 */
+/** FOCUS 模式下被选中照片飞到的位置（世界坐标）。每帧按当前镜头重算。 */
 const FOCUS_WORLD_POS = new THREE.Vector3(0, 2, 35);
+let focusScale = 6.5;
+
+function refreshFocusLayout() {
+    camera.updateMatrixWorld(true);
+    camera.getWorldDirection(_focusForward);
+    const layout = focusPhotoLayout({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        fovDeg: camera.fov,
+        cameraX: camera.position.x,
+        cameraY: camera.position.y,
+        cameraZ: camera.position.z,
+        lookX: camera.position.x + _focusForward.x,
+        lookY: camera.position.y + _focusForward.y,
+        lookZ: camera.position.z + _focusForward.z,
+        frameLongEdge: 1.4,
+    });
+    FOCUS_WORLD_POS.set(layout.x, layout.y, layout.z);
+    focusScale = layout.scale;
+}
 
 export const particleSystem = [];
 
@@ -113,7 +134,13 @@ export class Particle {
             target = this.posTree;
         }
 
-        this.mesh.position.lerp(target, damp(isFocused ? 5.0 : 2.0, dt));
+        // 聚焦时局部目标会跟着树的自转一起改。继续慢慢插值会落后一截，
+        // 照片就停在屏幕中心旁边。飞近之后直接钉住。
+        if (isFocused && this.mesh.position.distanceToSquared(target) < 1) {
+            this.mesh.position.copy(target);
+        } else {
+            this.mesh.position.lerp(target, damp(isFocused ? 5.0 : 2.0, dt));
+        }
 
         if (mode === 'SCATTER') {
             this.mesh.rotation.x += this.spinSpeed.x * dt;
@@ -148,7 +175,7 @@ export class Particle {
             return this.baseScale * (0.8 + 0.4 * Math.sin(clock.elapsedTime * 4 + this.mesh.id));
         }
         if (mode === 'SCATTER' && this.type === 'PHOTO') return this.baseScale * 2.5;
-        if (mode === 'FOCUS') return isFocused ? Math.max(6.5, this.baseScale * 2.4) : this.baseScale * 0.8;
+        if (mode === 'FOCUS') return isFocused ? focusScale : this.baseScale * 0.8;
         if (mode === 'TREE' && this.type === 'PHOTO') return photoTreeScale(this.baseScale);
         return this.baseScale;
     }
@@ -156,6 +183,7 @@ export class Particle {
 
 /** 每帧更新全部粒子，最后统一提交实例矩阵。 */
 export function updateParticles(dt, mode, focusTarget) {
+    if (mode === 'FOCUS') refreshFocusLayout();
     for (const p of particleSystem) p.update(dt, mode, focusTarget);
     for (const m of instancedMeshes) m.instanceMatrix.needsUpdate = true;
 }

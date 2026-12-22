@@ -42,15 +42,96 @@ export function pickNearestToCenter(candidates) {
     return best;
 }
 
-export function scatterSteer(handX, handY, deadzone = 0.16) {
-    return { x: axisSteer(handX, deadzone), y: axisSteer(handY, deadzone) };
+/**
+ * 散开摇杆的椭圆行程。
+ * 左右可走得更开，上下行程更短，这样手不用抬到画面边缘也能进入快速翻转。
+ */
+export const SCATTER_STEER = {
+    radiusX: 0.88,
+    radiusY: 0.44,
+    deadX: 0.18,
+    deadY: 0.09,
+};
+
+export function scatterSteer(handX, handY, options = SCATTER_STEER) {
+    const radiusX = options.radiusX ?? SCATTER_STEER.radiusX;
+    const radiusY = options.radiusY ?? SCATTER_STEER.radiusY;
+    const deadX = options.deadX ?? SCATTER_STEER.deadX;
+    const deadY = options.deadY ?? SCATTER_STEER.deadY;
+
+    const inner = ellipseMag(handX, handY, deadX, deadY);
+    if (inner <= 1) return { x: 0, y: 0 };
+
+    const nx = handX / Math.max(1e-6, radiusX);
+    const ny = handY / Math.max(1e-6, radiusY);
+    const outer = Math.hypot(nx, ny);
+    const nlen = Math.max(1e-6, outer);
+
+    let t = 1;
+    if (outer < 1) {
+        const innerAtOuter = inner / Math.max(outer, 1e-6);
+        t = (inner - 1) / Math.max(1e-6, innerAtOuter - 1);
+        t = Math.max(0, Math.min(1, t));
+    }
+
+    const speed = t * t;
+    return {
+        x: (nx / nlen) * speed,
+        y: (ny / nlen) * speed,
+    };
 }
 
-function axisSteer(value, deadzone) {
-    const mag = Math.abs(value);
-    if (mag <= deadzone) return 0;
-    const t = Math.min(1, (mag - deadzone) / Math.max(1e-6, 1 - deadzone));
-    return Math.sign(value) * t * t;
+function ellipseMag(x, y, rx, ry) {
+    return Math.hypot(x / Math.max(1e-6, rx), y / Math.max(1e-6, ry));
+}
+
+/** 把角度收到 (-π, π]，回正时走最短路径。 */
+export function wrapPi(angle) {
+    const twoPi = Math.PI * 2;
+    let wrapped = (angle + Math.PI) % twoPi;
+    if (wrapped < 0) wrapped += twoPi;
+    return wrapped - Math.PI;
+}
+
+/**
+ * 捏合照片停在当前镜头正前方，并按屏幕短边收进画面。
+ * iPhone 13 竖屏宽度很窄，旧的固定放大倍数会超出左右。
+ */
+export function focusPhotoLayout({
+    width,
+    height,
+    fovDeg,
+    cameraX,
+    cameraY,
+    cameraZ,
+    lookX,
+    lookY,
+    lookZ,
+    frameLongEdge = 1.4,
+    fill = 0.78,
+    distance = 15,
+}) {
+    const aspect = Math.max(1e-6, width / Math.max(1, height));
+    const visH = 2 * distance * Math.tan((fovDeg * Math.PI) / 360);
+    const visW = visH * aspect;
+    const maxWorld = Math.min(visW, visH) * fill;
+    const scale = maxWorld / Math.max(1e-6, frameLongEdge);
+
+    let fx = lookX - cameraX;
+    let fy = lookY - cameraY;
+    let fz = lookZ - cameraZ;
+    const flen = Math.hypot(fx, fy, fz) || 1;
+    fx /= flen;
+    fy /= flen;
+    fz /= flen;
+
+    return {
+        x: cameraX + fx * distance,
+        y: cameraY + fy * distance,
+        z: cameraZ + fz * distance,
+        scale,
+        distance,
+    };
 }
 
 export function shouldDetectGesture(now, lastDetectAt, intervalMs) {

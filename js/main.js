@@ -5,12 +5,12 @@ import { CONFIG, STATE, applyQuality, treeControlsLocked } from './config.js?v=s
 import { initScene, composer, controls, mainGroup, clock } from './scene.js?v=split2';
 import { createTree, createDust, updateStar } from './tree.js?v=split2';
 import { createSnow, updateSnow } from './snow.js?v=split2';
-import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=split2';
-import { updateParticles } from './particle.js?v=pixel2';
-import { initGestures } from './gestures.js?v=split2';
-import { initUI, hideLoader, setStatus } from './ui.js?v=pixel2';
+import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=pixel4';
+import { updateParticles } from './particle.js?v=pixel4';
+import { initGestures } from './gestures.js?v=pixel4';
+import { initUI, hideLoader, setStatus } from './ui.js?v=pixel4';
 import { initDemo, isDemoMode, updateDemo } from './demo.js?v=split2';
-import { scatterSteer } from './tree-logic.js?v=split2';
+import { scatterSteer, wrapPi } from './tree-logic.js?v=pixel4';
 
 function boot() {
     const tier = applyQuality();
@@ -79,15 +79,15 @@ function syncTreeControls() {
 /** 手势散开时由手的位置驱动旋转，否则缓慢自转。 */
 function updateRotation(dt) {
     if (!treeControlsLocked() && STATE.mode === 'SCATTER' && STATE.hand.detected) {
-        // 张开手掌后按摇杆转：手停在边缘就继续转，回到中间停下，再拨可以接着翻。
+        // 张开手掌后按椭圆摇杆转：斜向也能翻，停在外圈就继续转，回到中间停下。
         const steer = scatterSteer(STATE.hand.x, STATE.hand.y);
         STATE.rotation.y += steer.x * 1.8 * dt;
-        STATE.rotation.x += steer.y * 0.7 * dt;
-        STATE.rotation.x = Math.max(-0.45, Math.min(0.45, STATE.rotation.x));
+        STATE.rotation.x += steer.y * 1.6 * dt;
     } else if (!STATE.userControllingCamera) {
         const spin = STATE.mode === 'TREE' ? 0.3 : 0.1;
         STATE.rotation.y += spin * dt;
         if (STATE.mode === 'TREE') {
+            STATE.rotation.x = wrapPi(STATE.rotation.x);
             STATE.rotation.x += (0 - STATE.rotation.x) * 2.0 * dt;
         }
     }
