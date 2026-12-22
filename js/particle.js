@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js?v=split2';
 import { camera, mainGroup, clock } from './scene.js?v=split2';
 import { damp } from './utils.js?v=split2';
-import { focusPhotoLayout, photoTreeScale } from './tree-logic.js?v=pixel4';
+import { focusPhotoLayout, photoTreeScale } from './tree-logic.js?v=pixel6';
 
 /**
  * 复用的临时对象。
@@ -17,6 +17,7 @@ const _tmpScale = new THREE.Vector3();
 const _tmpTarget = new THREE.Vector3();
 const _invMatrix = new THREE.Matrix4();
 const _focusForward = new THREE.Vector3();
+const _focusWorld = new THREE.Vector3();
 
 /** FOCUS 模式下被选中照片飞到的位置（世界坐标）。每帧按当前镜头重算。 */
 const FOCUS_WORLD_POS = new THREE.Vector3(0, 2, 35);
@@ -68,6 +69,8 @@ export class Particle {
 
         this.posTree = new THREE.Vector3();
         this.posScatter = new THREE.Vector3();
+        this.focusWorld = new THREE.Vector3();
+        this.focusFlying = false;
         this.baseScale = mesh.scale.x;
 
         const speedMult = type === 'PHOTO' ? 0.3 : 2.0;
@@ -123,23 +126,24 @@ export class Particle {
 
         const isFocused = mode === 'FOCUS' && this.mesh === focusTargetMesh;
 
-        let target;
         if (isFocused) {
-            // 把世界坐标换算回 mainGroup 的局部坐标，这样树怎么转照片都停在镜头前
-            _invMatrix.copy(mainGroup.matrixWorld).invert();
-            target = _tmpTarget.copy(FOCUS_WORLD_POS).applyMatrix4(_invMatrix);
-        } else if (mode === 'SCATTER' || mode === 'FOCUS') {
-            target = this.posScatter;
+            // 飞行轨迹记在世界坐标里。树每帧都在转，如果从被转走后的位置再插值，
+            // 照片会停在中心旁边，靠近后再被钉回去，看起来就是闪到中间。
+            if (!this.focusFlying) {
+                this.mesh.updateMatrixWorld(true);
+                this.mesh.getWorldPosition(this.focusWorld);
+                this.focusFlying = true;
+            }
+            if (this.focusWorld.distanceToSquared(FOCUS_WORLD_POS) < 1e-6) {
+                this.focusWorld.copy(FOCUS_WORLD_POS);
+            } else {
+                this.focusWorld.lerp(FOCUS_WORLD_POS, damp(5.0, dt));
+            }
+            setMeshWorldPosition(this.mesh, this.focusWorld);
         } else {
-            target = this.posTree;
-        }
-
-        // 聚焦时局部目标会跟着树的自转一起改。继续慢慢插值会落后一截，
-        // 照片就停在屏幕中心旁边。飞近之后直接钉住。
-        if (isFocused && this.mesh.position.distanceToSquared(target) < 1) {
-            this.mesh.position.copy(target);
-        } else {
-            this.mesh.position.lerp(target, damp(isFocused ? 5.0 : 2.0, dt));
+            this.focusFlying = false;
+            const target = (mode === 'SCATTER' || mode === 'FOCUS') ? this.posScatter : this.posTree;
+            this.mesh.position.lerp(target, damp(2.0, dt));
         }
 
         if (mode === 'SCATTER') {
@@ -182,6 +186,17 @@ export class Particle {
 }
 
 /** 每帧更新全部粒子，最后统一提交实例矩阵。 */
+function setMeshWorldPosition(mesh, worldPos) {
+    const parent = mesh.parent;
+    if (!parent) {
+        mesh.position.copy(worldPos);
+        return;
+    }
+    parent.updateMatrixWorld(true);
+    _invMatrix.copy(parent.matrixWorld).invert();
+    mesh.position.copy(worldPos).applyMatrix4(_invMatrix);
+}
+
 export function updateParticles(dt, mode, focusTarget) {
     if (mode === 'FOCUS') refreshFocusLayout();
     for (const p of particleSystem) p.update(dt, mode, focusTarget);

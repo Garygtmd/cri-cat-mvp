@@ -5,12 +5,12 @@ import { CONFIG, STATE, applyQuality, treeControlsLocked } from './config.js?v=s
 import { initScene, composer, controls, mainGroup, clock } from './scene.js?v=split2';
 import { createTree, createDust, updateStar } from './tree.js?v=split2';
 import { createSnow, updateSnow } from './snow.js?v=split2';
-import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=pixel4';
-import { updateParticles } from './particle.js?v=pixel4';
-import { initGestures } from './gestures.js?v=pixel4';
-import { initUI, hideLoader, setStatus } from './ui.js?v=pixel4';
+import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=pixel6';
+import { updateParticles } from './particle.js?v=pixel6';
+import { initGestures } from './gestures.js?v=pixel6';
+import { initUI, hideLoader, setStatus } from './ui.js?v=pixel6';
 import { initDemo, isDemoMode, updateDemo } from './demo.js?v=split2';
-import { scatterSteer, wrapPi } from './tree-logic.js?v=pixel4';
+import { scatterSteer, wrapPi } from './tree-logic.js?v=pixel6';
 
 function boot() {
     const tier = applyQuality();

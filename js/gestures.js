@@ -7,9 +7,9 @@
  */
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { CONFIG, STATE, treeControlsLocked } from './config.js?v=split2';
-import { pickPhotoNearestCenter } from './photos.js?v=pixel4';
-import { shouldDetectGesture } from './tree-logic.js?v=pixel4';
-import { setStatus, setDebug } from './ui.js?v=pixel4';
+import { pickPhotoNearestCenter } from './photos.js?v=pixel6';
+import { shouldDetectGesture } from './tree-logic.js?v=pixel6';
+import { setStatus, setDebug } from './ui.js?v=pixel6';
 
 // 与 index.html 的 importmap 同一原因：cdn.jsdelivr.net 在这台机器上连不上，wasm 改走 fastly。版本路径不变。
 const WASM_PATH = 'https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm';
