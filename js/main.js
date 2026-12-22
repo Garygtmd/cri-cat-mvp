@@ -7,64 +7,116 @@ import { createTree, createDust, updateStar } from './tree.js?v=split2';
 import { createSnow, updateSnow } from './snow.js?v=split2';
 import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=pixel6';
 import { updateParticles } from './particle.js?v=pixel6';
-import { initGestures } from './gestures.js?v=pixel6';
-import { initUI, hideLoader, setStatus } from './ui.js?v=pixel6';
+import { initUI, hideLoader, setStatus } from './ui.js?v=ios1';
 import { initDemo, isDemoMode, updateDemo } from './demo.js?v=split2';
 import { scatterSteer, wrapPi } from './tree-logic.js?v=pixel6';
 
 function boot() {
-    const tier = applyQuality();
-    console.info(
-        `[tree] 画质档位：${tier}（装饰物 ${CONFIG.particles.count} / 金尘 ${CONFIG.particles.dustCount} / 雪花 ${CONFIG.particles.snowCount}）` +
-        ' · 可用 ?quality=high|medium|low 强制指定'
-    );
+    try {
+        const tier = applyQuality();
+        console.info(
+            `[tree] 画质档位：${tier}（装饰物 ${CONFIG.particles.count} / 金尘 ${CONFIG.particles.dustCount} / 雪花 ${CONFIG.particles.snowCount}）` +
+            ' · 可用 ?quality=high|medium|low 强制指定'
+        );
 
-    // 要在 initUI 之前确定，否则首次引导会盖在演示画面上
-    initDemo(pickPhotoNearestCenter);
+        // 要在 initUI 之前确定，否则首次引导会盖在演示画面上
+        initDemo(pickPhotoNearestCenter);
 
-    initScene();
-    createTree();
-    createDust();
-    createSnow();
-    initPhotos();
-    initUI();
+        initScene();
+        createTree();
+        createDust();
+        createSnow();
+        initPhotos();
+        initUI();
 
-    // 关键：先让画面动起来再做别的。
-    // 旧版本要 await 完 MediaPipe 才调 animate()，模型下载失败就是一片永久黑屏。
-    animate();
-    hideLoader();
+        // 先关转圈，再开渲染。第一帧失败也不能把页面留在 Loading Memories。
+        hideLoader();
+        animate();
+        loadInitialPhotos();
 
-    loadInitialPhotos();
+        if (isDemoMode()) return;
+        armGestureStart();
+    } catch (err) {
+        console.error('[tree] 启动失败', err);
+    } finally {
+        hideLoader();
+    }
+}
 
-    if (isDemoMode()) return;
+function armGestureStart() {
+    const btn = document.getElementById('gesture-start');
+    setStatus('点「开启手势」后才会申请摄像头');
 
-    setStatus('正在加载手势模型…');
-    initGestures().then((ok) => {
-        if (ok) return;
-        console.info('[tree] 手势不可用，可用鼠标拖拽旋转、滚轮缩放，T / S 切换形态');
+    // 先在后台把手势模块拉下来，点击时才能立刻申请摄像头。
+    const gesturesReady = import('./gestures.js?v=ios1')
+        .then((mod) => {
+            mod.prepareGestures().catch((err) => {
+                console.warn('[tree] 手势模型预加载失败', err);
+            });
+            return mod;
+        })
+        .catch((err) => {
+            console.warn('[tree] 手势模块加载失败', err);
+            return null;
+        });
+
+    if (!btn) return;
+
+    btn.addEventListener('click', () => {
+        if (!navigator.mediaDevices?.getUserMedia) {
+            setStatus('此浏览器不支持摄像头 · 鼠标仍可操作');
+            return;
+        }
+
+        // 必须在点击回调里同步发起，iOS 才肯弹出摄像头权限。
+        const streamPromise = navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+        });
+
+        btn.disabled = true;
+        setStatus('正在开启摄像头…');
+
+        gesturesReady.then(async (mod) => {
+            if (!mod) {
+                streamPromise.then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => {});
+                setStatus('手势模块加载失败 · 鼠标仍可操作');
+                btn.disabled = false;
+                return;
+            }
+            const ok = await mod.startGesturesFromUser(streamPromise);
+            if (ok) {
+                btn.hidden = true;
+                return;
+            }
+            btn.disabled = false;
+        });
     });
 }
 
 function animate() {
     requestAnimationFrame(animate);
 
-    const dt = Math.min(clock.getDelta(), 0.1); // 切回标签页时 dt 会很大，钳一下防止粒子瞬移
+    try {
+        const dt = Math.min(clock.getDelta(), 0.1); // 切回标签页时 dt 会很大，钳一下防止粒子瞬移
 
-    updateDemo(dt, pickPhotoNearestCenter);
-    syncTreeControls();
-    updateRotation(dt);
+        updateDemo(dt, pickPhotoNearestCenter);
+        syncTreeControls();
+        updateRotation(dt);
 
-    // 必须在 updateParticles 之前刷新：FOCUS 模式要把世界坐标换算回 mainGroup
-    // 的局部坐标，而 matrixWorld 默认要等到 render() 才更新 —— 那样用的就是上一帧
-    // 的朝向，被选中的照片在树旋转时会跟着飘而不是钉在镜头前。
-    mainGroup.updateMatrixWorld(true);
+        // 必须在 updateParticles 之前刷新：FOCUS 模式要把世界坐标换算回 mainGroup
+        // 的局部坐标，而 matrixWorld 默认要等到 render() 才更新 —— 那样用的就是上一帧
+        // 的朝向，被选中的照片在树旋转时会跟着飘而不是钉在镜头前。
+        mainGroup.updateMatrixWorld(true);
 
-    updateParticles(dt, STATE.mode, STATE.focusTarget);
-    updateSnow(dt);
-    updateStar();
+        updateParticles(dt, STATE.mode, STATE.focusTarget);
+        updateSnow(dt);
+        updateStar();
 
-    controls.update();
-    composer.render();
+        controls.update();
+        composer.render();
+    } catch (err) {
+        console.error('[tree] 渲染出错', err);
+    }
 }
 
 /** 猫在场时锁住拖拽和滚轮，离开后再交回圣诞树。 */

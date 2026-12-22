@@ -234,13 +234,31 @@ input[type='file'] {
     padding: 8px 12px;
 }
 
+#gesture-start {
+    pointer-events: auto;
+    position: absolute;
+    left: 18px;
+    bottom: 22px;
+    z-index: 51;
+    padding: 8px 12px;
+    border: 1px solid rgba(212, 175, 55, 0.5);
+    background: rgba(5, 13, 26, 0.72);
+    color: #fceea7;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+}
+
 #webcam-show[hidden],
-#webcam-hide[hidden] {
+#webcam-hide[hidden],
+#gesture-start[hidden],
+#webcam-wrapper[hidden] {
     display: none;
 }
 
 .ui-hidden-all #webcam-hide,
-.ui-hidden-all #webcam-show {
+.ui-hidden-all #webcam-show,
+.ui-hidden-all #gesture-start {
     pointer-events: none;
 }
 
@@ -323,7 +341,8 @@ input[type='file'] {
     }
 
     .page-link,
-    #webcam-show {
+    #webcam-show,
+    #gesture-start {
         bottom: 16px;
     }
 

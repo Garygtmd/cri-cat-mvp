@@ -2,14 +2,13 @@
  * MediaPipe 手势识别。
  *
  * 设计前提：这一整块都是「锦上添花」。没有摄像头、用户拒绝授权、CDN 连不上，
- * 都只会让手势失效，绝不能影响 3D 场景的渲染 —— 旧版本把 `await initMediaPipe()`
- * 放在 init() 里且没有兜底，模型下载一失败就永远停在 loading 界面。
+ * 都只会让手势失效，绝不能影响 3D 场景的渲染。
+ * MediaPipe 改成动态加载，避免模块失败时整页停在 Loading Memories。
  */
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { CONFIG, STATE, treeControlsLocked } from './config.js?v=split2';
 import { pickPhotoNearestCenter } from './photos.js?v=pixel6';
 import { shouldDetectGesture } from './tree-logic.js?v=pixel6';
-import { setStatus, setDebug } from './ui.js?v=pixel6';
+import { setStatus, setDebug } from './ui.js?v=ios1';
 
 // 与 index.html 的 importmap 同一原因：cdn.jsdelivr.net 在这台机器上连不上，wasm 改走 fastly。版本路径不变。
 const WASM_PATH = 'https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm';
@@ -31,53 +30,106 @@ let video = null;
 let lastVideoTime = -1;
 let lastDetectAt = 0;
 let consecutiveErrors = 0;
+let preparePromise = null;
+let cameraStarted = false;
 
-/** @returns {Promise<boolean>} 手势是否成功启用 */
-export async function initGestures() {
+async function createLandmarker(delegate) {
+    const { FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
+    const vision = await FilesetResolver.forVisionTasks(WASM_PATH);
+    return HandLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: MODEL_PATH, delegate },
+        runningMode: 'VIDEO',
+        numHands: 1,
+    });
+}
+
+/** 只加载模型，不碰摄像头。 */
+export function prepareGestures() {
+    if (handLandmarker) return Promise.resolve(true);
+    if (preparePromise) return preparePromise;
+
+    preparePromise = (async () => {
+        try {
+            handLandmarker = await createLandmarker('GPU');
+            return true;
+        } catch (gpuErr) {
+            console.warn('[tree] GPU 手势模型失败，改试 CPU', gpuErr);
+            handLandmarker = await createLandmarker('CPU');
+            return true;
+        }
+    })().catch((err) => {
+        preparePromise = null;
+        throw err;
+    });
+
+    return preparePromise;
+}
+
+/**
+ * 点击「开启手势」后调用。
+ * streamPromise 必须在点击回调里同步创建，这样 iOS 才会弹出权限。
+ * @returns {Promise<boolean>}
+ */
+export async function startGesturesFromUser(streamPromise) {
     video = document.getElementById('webcam');
     if (!video) {
         console.warn('[tree] 没有手势视频节点，仅鼠标模式可用');
         return false;
     }
 
+    let stream;
     try {
-        const vision = await FilesetResolver.forVisionTasks(WASM_PATH);
-        handLandmarker = await HandLandmarker.createFromOptions(vision, {
-            baseOptions: { modelAssetPath: MODEL_PATH, delegate: 'GPU' },
-            runningMode: 'VIDEO',
-            numHands: 1,
-        });
+        stream = await streamPromise;
     } catch (err) {
+        console.warn('[tree] 摄像头不可用', err);
+        disableWebcamUI('摄像头不可用 · 可再点开启手势');
+        return false;
+    }
+
+    try {
+        await prepareGestures();
+    } catch (err) {
+        stream.getTracks().forEach((track) => track.stop());
         console.warn('[tree] 手势模型加载失败，仅鼠标模式可用', err);
         disableWebcamUI('手势模型加载失败 · 鼠标仍可操作');
         return false;
     }
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-        disableWebcamUI('此浏览器不支持摄像头 · 鼠标仍可操作');
-        return false;
+    const wrapper = document.getElementById('webcam-wrapper');
+    if (wrapper) {
+        wrapper.hidden = false;
+        wrapper.style.display = '';
     }
 
+    video.srcObject = stream;
     try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 } },
-        });
-        video.srcObject = stream;
-        video.addEventListener('loadeddata', predictWebcam, { once: true });
-        setStatus('摄像头已开启，伸手试试');
-        return true;
+        await video.play();
     } catch (err) {
-        console.warn('[tree] 摄像头不可用', err);
-        disableWebcamUI('摄像头不可用 · 鼠标仍可操作');
-        return false;
+        console.warn('[tree] 摄像头画面没能开始播放', err);
     }
+
+    if (!cameraStarted) {
+        cameraStarted = true;
+        video.addEventListener('loadeddata', predictWebcam, { once: true });
+        if (video.readyState >= 2) predictWebcam();
+    }
+    setStatus('摄像头已开启，伸手试试');
+    return true;
 }
 
 function disableWebcamUI(message) {
     const wrapper = document.getElementById('webcam-wrapper');
     const showBtn = document.getElementById('webcam-show');
-    if (wrapper) wrapper.style.display = 'none';
+    const startBtn = document.getElementById('gesture-start');
+    if (wrapper) {
+        wrapper.hidden = true;
+        wrapper.style.display = 'none';
+    }
     if (showBtn) showBtn.hidden = true;
+    if (startBtn) {
+        startBtn.hidden = false;
+        startBtn.disabled = false;
+    }
     setStatus(message);
 }
 
