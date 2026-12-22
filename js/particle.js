@@ -2,9 +2,10 @@
  * 单个粒子的行为：在「树形」「散开」「聚焦」三种目标位置之间插值。
  */
 import * as THREE from 'three';
-import { CONFIG } from './config.js';
-import { camera, mainGroup, clock } from './scene.js';
-import { damp } from './utils.js';
+import { CONFIG } from './config.js?v=split2';
+import { camera, mainGroup, clock } from './scene.js?v=split2';
+import { damp } from './utils.js?v=split2';
+import { photoTreeScale } from './tree-logic.js?v=pixel2';
 
 /**
  * 复用的临时对象。
@@ -91,6 +92,14 @@ export class Particle {
     }
 
     update(dt, mode, focusTargetMesh) {
+        if (this.isDust && mode === 'TREE' && this.mesh.scale.x < 0.001) {
+            if (this.instanced) {
+                this.mesh.updateMatrix();
+                this.instanced.mesh.setMatrixAt(this.instanced.index, this.mesh.matrix);
+            }
+            return;
+        }
+
         const isFocused = mode === 'FOCUS' && this.mesh === focusTargetMesh;
 
         let target;
@@ -139,7 +148,8 @@ export class Particle {
             return this.baseScale * (0.8 + 0.4 * Math.sin(clock.elapsedTime * 4 + this.mesh.id));
         }
         if (mode === 'SCATTER' && this.type === 'PHOTO') return this.baseScale * 2.5;
-        if (mode === 'FOCUS') return isFocused ? 4.5 : this.baseScale * 0.8;
+        if (mode === 'FOCUS') return isFocused ? Math.max(6.5, this.baseScale * 2.4) : this.baseScale * 0.8;
+        if (mode === 'TREE' && this.type === 'PHOTO') return photoTreeScale(this.baseScale);
         return this.baseScale;
     }
 }

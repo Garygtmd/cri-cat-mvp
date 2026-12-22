@@ -1,16 +1,16 @@
 /**
  * 入口：按顺序搭好场景，先跑起渲染循环，再去后台加载手势模型。
  */
-import { CONFIG, STATE, applyQuality, treeControlsLocked } from './config.js';
-import { initScene, composer, controls, mainGroup, clock } from './scene.js';
-import { createTree, createDust, updateStar } from './tree.js';
-import { createSnow, updateSnow } from './snow.js';
-import { initPhotos, loadInitialPhotos } from './photos.js';
-import { updateParticles } from './particle.js';
-import { initGestures } from './gestures.js';
-import { initUI, hideLoader, setStatus } from './ui.js';
-import { initDemo, isDemoMode, updateDemo } from './demo.js';
-import { particleSystem } from './particle.js';
+import { CONFIG, STATE, applyQuality, treeControlsLocked } from './config.js?v=split2';
+import { initScene, composer, controls, mainGroup, clock } from './scene.js?v=split2';
+import { createTree, createDust, updateStar } from './tree.js?v=split2';
+import { createSnow, updateSnow } from './snow.js?v=split2';
+import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=split2';
+import { updateParticles } from './particle.js?v=pixel2';
+import { initGestures } from './gestures.js?v=split2';
+import { initUI, hideLoader, setStatus } from './ui.js?v=pixel2';
+import { initDemo, isDemoMode, updateDemo } from './demo.js?v=split2';
+import { scatterSteer } from './tree-logic.js?v=split2';
 
 function boot() {
     const tier = applyQuality();
@@ -20,7 +20,7 @@ function boot() {
     );
 
     // 要在 initUI 之前确定，否则首次引导会盖在演示画面上
-    initDemo(pickRandomPhoto);
+    initDemo(pickPhotoNearestCenter);
 
     initScene();
     createTree();
@@ -45,18 +45,12 @@ function boot() {
     });
 }
 
-/** 随机挑一张照片作为 FOCUS 目标。 */
-function pickRandomPhoto() {
-    const photos = particleSystem.filter((p) => p.type === 'PHOTO');
-    return photos.length ? photos[Math.floor(Math.random() * photos.length)].mesh : null;
-}
-
 function animate() {
     requestAnimationFrame(animate);
 
     const dt = Math.min(clock.getDelta(), 0.1); // 切回标签页时 dt 会很大，钳一下防止粒子瞬移
 
-    updateDemo(dt, pickRandomPhoto);
+    updateDemo(dt, pickPhotoNearestCenter);
     syncTreeControls();
     updateRotation(dt);
 
@@ -85,10 +79,11 @@ function syncTreeControls() {
 /** 手势散开时由手的位置驱动旋转，否则缓慢自转。 */
 function updateRotation(dt) {
     if (!treeControlsLocked() && STATE.mode === 'SCATTER' && STATE.hand.detected) {
-        const targetY = STATE.hand.x * Math.PI * 0.9;
-        const targetX = STATE.hand.y * Math.PI * 0.25;
-        STATE.rotation.y += (targetY - STATE.rotation.y) * 3.0 * dt;
-        STATE.rotation.x += (targetX - STATE.rotation.x) * 3.0 * dt;
+        // 张开手掌后按摇杆转：手停在边缘就继续转，回到中间停下，再拨可以接着翻。
+        const steer = scatterSteer(STATE.hand.x, STATE.hand.y);
+        STATE.rotation.y += steer.x * 1.8 * dt;
+        STATE.rotation.x += steer.y * 0.7 * dt;
+        STATE.rotation.x = Math.max(-0.45, Math.min(0.45, STATE.rotation.x));
     } else if (!STATE.userControllingCamera) {
         const spin = STATE.mode === 'TREE' ? 0.3 : 0.1;
         STATE.rotation.y += spin * dt;

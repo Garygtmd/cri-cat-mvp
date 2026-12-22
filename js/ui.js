@@ -1,10 +1,10 @@
 /**
  * 界面：加载遮罩、上传按钮、首次引导、保存图片、快捷键、状态条。
  */
-import { STATE, treeControlsLocked } from './config.js';
-import { handleImageUpload } from './photos.js';
-import { saveImage } from './capture.js';
-import { isDemoMode } from './demo.js';
+import { STATE, treeControlsLocked } from './config.js?v=split2';
+import { handleImageUpload } from './photos.js?v=split2';
+import { saveImage } from './capture.js?v=split2';
+import { isDemoMode } from './demo.js?v=split2';
 
 const SEEN_KEY = 'grand-luxury-tree:onboarded';
 
@@ -30,8 +30,47 @@ export function initUI() {
     if (onboardingClose) onboardingClose.addEventListener('click', () => toggleOnboarding(false));
 
     window.addEventListener('keydown', onKeyDown);
+    bindWebcamToggle();
 
     if (onboardingEl && !isDemoMode() && !hasSeenOnboarding()) toggleOnboarding(true);
+}
+
+function bindWebcamToggle() {
+    const wrapper = document.getElementById('webcam-wrapper');
+    const hideBtn = document.getElementById('webcam-hide');
+    const showBtn = document.getElementById('webcam-show');
+    if (!wrapper || !hideBtn || !showBtn) return;
+
+    const setHidden = (hidden) => {
+        wrapper.classList.toggle('is-collapsed', hidden);
+        showBtn.hidden = !hidden;
+        hideBtn.hidden = hidden;
+        try {
+            localStorage.setItem('grand-luxury-tree:webcam-hidden', hidden ? '1' : '0');
+        } catch {
+            // 存不下就只在本次打开期间生效
+        }
+    };
+
+    hideBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setHidden(true);
+    });
+    showBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setHidden(false);
+    });
+    wrapper.addEventListener('click', () => {
+        if (!wrapper.classList.contains('is-collapsed')) setHidden(true);
+    });
+
+    let hidden = false;
+    try {
+        hidden = localStorage.getItem('grand-luxury-tree:webcam-hidden') === '1';
+    } catch {
+        hidden = false;
+    }
+    setHidden(hidden);
 }
 
 /* ---------- 首次引导 ---------- */

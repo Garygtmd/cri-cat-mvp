@@ -11,12 +11,13 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-import { CONFIG, STATE } from './config.js';
+import { CONFIG, STATE } from './config.js?v=split2';
 
 export let scene;
 export let camera;
 export let renderer;
 export let composer;
+export let bloomPass;
 export let controls;
 /** 整棵树（装饰物 + 金尘 + 照片）都挂在这个 group 上，方便整体旋转。 */
 export let mainGroup;
@@ -33,7 +34,13 @@ export function initScene() {
     camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1000);
     camera.position.set(0, 2, CONFIG.camera.z);
 
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    const high = CONFIG.activeQuality === 'high';
+    renderer = new THREE.WebGLRenderer({
+        antialias: high,
+        alpha: true,
+        powerPreference: 'high-performance',
+        stencil: false,
+    });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.render.pixelRatio));
     renderer.toneMapping = THREE.ReinhardToneMapping;
@@ -104,8 +111,8 @@ function setupPostProcessing() {
     // Bloom 在所有档位都保留：这套「香槟金辉光」是项目的整个视觉基调，
     // 关掉之后画面会立刻发灰发平。它的开销主要跟分辨率走，
     // 所以低配档是靠降 pixelRatio 和粒子数来省，而不是砍掉辉光。
-    const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(window.innerWidth, window.innerHeight),
+    bloomPass = new UnrealBloomPass(
+        bloomResolution(),
         1.5, 0.4, 0.85
     );
     bloomPass.threshold = 0.65;
@@ -115,6 +122,25 @@ function setupPostProcessing() {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     composer.addPass(bloomPass);
+    applyBloomSize();
+}
+
+function bloomScale() {
+    return CONFIG.activeQuality === 'high' ? 0.75 : 0.5;
+}
+
+function bloomResolution() {
+    const scale = bloomScale();
+    return new THREE.Vector2(
+        Math.max(1, Math.round(window.innerWidth * scale)),
+        Math.max(1, Math.round(window.innerHeight * scale))
+    );
+}
+
+function applyBloomSize() {
+    if (!bloomPass) return;
+    const size = bloomResolution();
+    bloomPass.setSize(size.x, size.y);
 }
 
 function onResize() {
@@ -122,4 +148,5 @@ function onResize() {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     composer.setSize(window.innerWidth, window.innerHeight);
+    applyBloomSize();
 }

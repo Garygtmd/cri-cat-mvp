@@ -2,10 +2,11 @@
  * 照片：加载、做成金框拍立得、沿树身螺旋排布。
  */
 import * as THREE from 'three';
-import { CONFIG } from './config.js';
-import { mainGroup } from './scene.js';
-import { Particle, particleSystem } from './particle.js';
-import { createPlaceholderTexture } from './utils.js';
+import { CONFIG } from './config.js?v=split2';
+import { camera, mainGroup } from './scene.js?v=split2';
+import { Particle, particleSystem } from './particle.js?v=pixel2';
+import { createPlaceholderTexture } from './utils.js?v=split2';
+import { fitPhotoSize, photoMaxEdge, pickNearestToCenter } from './tree-logic.js?v=split2';
 
 /**
  * 黄金角。照片沿螺旋排布时只按高度算角度会退化：
@@ -16,6 +17,13 @@ const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 const photoMeshGroup = new THREE.Group();
 const textureLoader = new THREE.TextureLoader();
+const PHOTO_LONG_EDGE = 1.2;
+const PHOTO_TREE_SCALE = 2.0;
+const FOCUS_MAX_EDGE = 1280;
+const _worldPos = new THREE.Vector3();
+const _ndc = new THREE.Vector3();
+const _toCamera = new THREE.Vector3();
+const _worldNormal = new THREE.Vector3();
 
 // 框体几何/材质共享，每张照片只新建一个平面
 const FRAME_GEO = new THREE.BoxGeometry(1.4, 1.4, 0.05);
@@ -55,7 +63,7 @@ export async function loadInitialPhotos() {
     if (photoCount() === 0) {
         console.info('[tree] 未加载到任何照片，已挂上占位图。把照片放进 ./images/ 并列进 manifest.json 即可替换。');
         for (let i = 0; i < CONFIG.photos.placeholderCount; i++) {
-            addPhotoToScene(createPlaceholderTexture(i));
+            addPhotoToScene(fitTexture(createPlaceholderTexture(i), currentPhotoMaxEdge()));
         }
     }
 }
@@ -78,8 +86,7 @@ function loadPhoto(url) {
         textureLoader.load(
             url,
             (texture) => {
-                texture.colorSpace = THREE.SRGBColorSpace;
-                addPhotoToScene(texture);
+                addPhotoToScene(fitTexture(texture, currentPhotoMaxEdge()));
                 resolve(true);
             },
             undefined,
@@ -97,9 +104,9 @@ export function addPhotoToScene(texture) {
         return false;
     }
 
-    // 按原图比例缩放，长边固定 1.2，避免照片被拉变形
-    let width = 1.2;
-    let height = 1.2;
+    // 按原图比例缩放，长边固定，避免照片被拉变形
+    let width = PHOTO_LONG_EDGE;
+    let height = PHOTO_LONG_EDGE;
     if (texture.image) {
         const aspect = texture.image.width / texture.image.height;
         if (aspect > 1) height = width / aspect;
@@ -107,7 +114,7 @@ export function addPhotoToScene(texture) {
     }
 
     const frame = new THREE.Mesh(FRAME_GEO, FRAME_MAT);
-    frame.scale.set(width / 1.2, height / 1.2, 1);
+    frame.scale.set(width / PHOTO_LONG_EDGE, height / PHOTO_LONG_EDGE, 1);
 
     const photo = new THREE.Mesh(
         new THREE.PlaneGeometry(width, height),
@@ -117,7 +124,10 @@ export function addPhotoToScene(texture) {
 
     const group = new THREE.Group();
     group.add(frame, photo);
-    group.scale.setScalar(0.8);
+    group.scale.setScalar(PHOTO_TREE_SCALE);
+    group.userData.photoMesh = photo;
+    group.userData.sourceImage = texture.userData.sourceImage || texture.image || null;
+    group.userData.textureEdge = Math.max(texture.image?.width || 0, texture.image?.height || 0);
 
     photoMeshGroup.add(group);
     particleSystem.push(new Particle(group, 'PHOTO'));
@@ -185,8 +195,7 @@ export function handleImageUpload(event) {
         textureLoader.load(
             url,
             (texture) => {
-                texture.colorSpace = THREE.SRGBColorSpace;
-                addPhotoToScene(texture);
+                addPhotoToScene(fitTexture(texture, currentPhotoMaxEdge()));
                 URL.revokeObjectURL(url);
             },
             undefined,
@@ -196,4 +205,96 @@ export function handleImageUpload(event) {
             }
         );
     });
+}
+
+function currentPhotoMaxEdge() {
+    const touch = window.matchMedia?.('(pointer: coarse)').matches;
+    return photoMaxEdge(!!touch);
+}
+
+function fitTexture(texture, maxEdge) {
+    const image = texture.image;
+    if (!image || !image.width || !image.height) {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        return texture;
+    }
+
+    const size = fitPhotoSize(image.width, image.height, maxEdge);
+    if (size.width === image.width && size.height === image.height) {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.userData.sourceImage = image;
+        return texture;
+    }
+
+    try {
+        const canvas = document.createElement('canvas');
+        canvas.width = size.width;
+        canvas.height = size.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, size.width, size.height);
+
+        const fitted = new THREE.CanvasTexture(canvas);
+        fitted.colorSpace = THREE.SRGBColorSpace;
+        fitted.generateMipmaps = true;
+        fitted.minFilter = THREE.LinearMipmapLinearFilter;
+        fitted.userData.sourceImage = image;
+        texture.dispose();
+        return fitted;
+    } catch (err) {
+        console.warn('[tree] 照片缩图失败，改用原图', err);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.userData.sourceImage = image;
+        return texture;
+    }
+}
+
+/** 捏合或演示进入看照片时，换成离屏幕中心最近的一张。 */
+export function pickPhotoNearestCenter() {
+    if (!camera) return null;
+
+    const photos = particleSystem.filter((p) => p.type === 'PHOTO');
+    const candidates = photos.map((p) => {
+        p.mesh.getWorldPosition(_worldPos);
+        _ndc.copy(_worldPos).project(camera);
+        p.mesh.getWorldDirection(_worldNormal);
+        _toCamera.copy(camera.position).sub(_worldPos).normalize();
+        return {
+            mesh: p.mesh,
+            x: _ndc.x,
+            y: _ndc.y,
+            onScreen: Math.abs(_ndc.x) <= 1.2 && Math.abs(_ndc.y) <= 1.2 && _ndc.z < 1,
+            facing: _worldNormal.dot(_toCamera) > 0.05,
+        };
+    });
+
+    const best = pickNearestToCenter(candidates);
+    if (best) ensureFocusTexture(best.mesh);
+    return best ? best.mesh : null;
+}
+
+function ensureFocusTexture(group) {
+    const photo = group.userData.photoMesh;
+    const source = group.userData.sourceImage;
+    if (!photo || !source || !source.width) return;
+    if ((group.userData.textureEdge || 0) >= Math.min(FOCUS_MAX_EDGE, Math.max(source.width, source.height))) {
+        return;
+    }
+
+    const size = fitPhotoSize(source.width, source.height, FOCUS_MAX_EDGE);
+    const canvas = document.createElement('canvas');
+    canvas.width = size.width;
+    canvas.height = size.height;
+    canvas.getContext('2d').drawImage(source, 0, 0, size.width, size.height);
+
+    const next = new THREE.CanvasTexture(canvas);
+    next.colorSpace = THREE.SRGBColorSpace;
+    next.generateMipmaps = true;
+    next.minFilter = THREE.LinearMipmapLinearFilter;
+    next.userData.sourceImage = source;
+
+    const prev = photo.material.map;
+    photo.material.map = next;
+    photo.material.needsUpdate = true;
+    if (prev) prev.dispose();
+    group.userData.textureEdge = Math.max(size.width, size.height);
 }

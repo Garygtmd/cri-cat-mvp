@@ -6,9 +6,10 @@
  * 放在 init() 里且没有兜底，模型下载一失败就永远停在 loading 界面。
  */
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
-import { CONFIG, STATE, treeControlsLocked } from './config.js';
-import { particleSystem } from './particle.js';
-import { setStatus, setDebug } from './ui.js';
+import { CONFIG, STATE, treeControlsLocked } from './config.js?v=split2';
+import { pickPhotoNearestCenter } from './photos.js?v=split2';
+import { shouldDetectGesture } from './tree-logic.js?v=split2';
+import { setStatus, setDebug } from './ui.js?v=split2';
 
 // 与 index.html 的 importmap 同一原因：cdn.jsdelivr.net 在这台机器上连不上，wasm 改走 fastly。版本路径不变。
 const WASM_PATH = 'https://fastly.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm';
@@ -23,16 +24,21 @@ const MODE_LABEL = {
 
 // 连续出错多少帧才提示用户（偶发单帧失败不值得打扰）
 const ERROR_LIMIT = 30;
+const DETECT_INTERVAL_MS = 80;
 
 let handLandmarker = null;
 let video = null;
 let lastVideoTime = -1;
+let lastDetectAt = 0;
 let consecutiveErrors = 0;
 
 /** @returns {Promise<boolean>} 手势是否成功启用 */
 export async function initGestures() {
     video = document.getElementById('webcam');
-    if (!video) return false;
+    if (!video) {
+        console.warn('[tree] 没有手势视频节点，仅鼠标模式可用');
+        return false;
+    }
 
     try {
         const vision = await FilesetResolver.forVisionTasks(WASM_PATH);
@@ -54,7 +60,7 @@ export async function initGestures() {
 
     try {
         const stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+            video: { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 } },
         });
         video.srcObject = stream;
         video.addEventListener('loadeddata', predictWebcam, { once: true });
@@ -69,7 +75,9 @@ export async function initGestures() {
 
 function disableWebcamUI(message) {
     const wrapper = document.getElementById('webcam-wrapper');
+    const showBtn = document.getElementById('webcam-show');
     if (wrapper) wrapper.style.display = 'none';
+    if (showBtn) showBtn.hidden = true;
     setStatus(message);
 }
 
@@ -78,7 +86,10 @@ function predictWebcam() {
     // 丢失、ROI 异常），循环就再也排不上队，手势会在余下的整个会话里静默失效。
     requestAnimationFrame(predictWebcam);
 
-    if (!handLandmarker || video.currentTime === lastVideoTime) return;
+    if (!handLandmarker || document.hidden || video.currentTime === lastVideoTime) return;
+    const now = performance.now();
+    if (!shouldDetectGesture(now, lastDetectAt, DETECT_INTERVAL_MS)) return;
+    lastDetectAt = now;
     lastVideoTime = video.currentTime;
 
     try {
@@ -155,10 +166,7 @@ function processGestures(result) {
     } else if (pinchRatio < g.pinchRatio) {
         if (STATE.mode !== 'FOCUS') {
             STATE.mode = 'FOCUS';
-            const photos = particleSystem.filter((p) => p.type === 'PHOTO');
-            STATE.focusTarget = photos.length
-                ? photos[Math.floor(Math.random() * photos.length)].mesh
-                : null;
+            STATE.focusTarget = pickPhotoNearestCenter();
         }
     } else if (extensionRatio > g.openExtensionRatio) {
         STATE.mode = 'SCATTER';

@@ -338,9 +338,7 @@ function allowedDest(data, w, h, x, y, irisSet, pupilSet) {
     const a = data[i + 3];
     if (a < 20 || isFur(r, g, b, a) || isHighlight(r, g, b, a)) return false;
     const key = y * w + x;
-    if (irisSet.has(key) || pupilSet.has(key)) return true;
-    if (r + g + b <= 180 && !touchesFur(data, w, h, x, y)) return true;
-    return false;
+    return irisSet.has(key) || pupilSet.has(key);
 }
 
 function medianChannel(pts, key) {
@@ -429,8 +427,8 @@ function scratchFor(w, h) {
 export function lookImage(im, url, nx, ny) {
     const spec = specFor(url);
     if (!spec || !im) return im;
-    const qx = Math.round(nx * 32) / 32;
-    const qy = Math.round(ny * 32) / 32;
+    const qx = Math.round(nx * 10) / 10;
+    const qy = Math.round(ny * 10) / 10;
     if (!gazeWanted(qx, qy)) return im;
     const key = `${url}|${qx}|${qy}`;
     const cached = lookCache.get(key);

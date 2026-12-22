@@ -6,10 +6,10 @@
  * 这是中低端设备能跑满帧的关键。
  */
 import * as THREE from 'three';
-import { CONFIG } from './config.js';
-import { mainGroup, camera, clock } from './scene.js';
-import { Particle, particleSystem, registerInstancedMesh } from './particle.js';
-import { createCaneTexture } from './utils.js';
+import { CONFIG } from './config.js?v=split2';
+import { mainGroup, camera, clock } from './scene.js?v=split2';
+import { Particle, particleSystem, registerInstancedMesh } from './particle.js?v=pixel2';
+import { createCaneTexture } from './utils.js?v=split2';
 
 let star = null;
 
@@ -21,10 +21,11 @@ export function createTree() {
         new THREE.Vector3(0.3, 0.4, 0),
     ]);
 
+    const sphereSeg = CONFIG.activeQuality === 'high' ? 16 : 8;
     const geo = {
-        sphere: new THREE.SphereGeometry(0.5, 32, 32),
+        sphere: new THREE.SphereGeometry(0.5, sphereSeg, sphereSeg),
         box: new THREE.BoxGeometry(0.55, 0.55, 0.55),
-        cane: new THREE.TubeGeometry(caneCurve, 16, 0.08, 8, false),
+        cane: new THREE.TubeGeometry(caneCurve, 12, 0.08, 6, false),
     };
 
     const mat = {

@@ -1,6 +1,6 @@
 /**
  * 猫前景。开场在画面外。
- * 双击，或连续两次轻点，才从左边走进来，走到树下，再站起来够高处。
+ * 打开果果页后从左边走进来，走到中间，再站起来够高处。
  * 够完之后按动作图谱接到坐着、母鸡蹲、蜷缩睡觉。暂定的转移不写成已经定下的规则。
  * 双击后只操控猫，不再操控圣诞树。再双击，猫朝右离开，圣诞树才能再操控。
  * 点在猫身上、在猫身上滑动，和空白处操作分开。
@@ -9,7 +9,7 @@
  * 坐着、母鸡蹲、够完后的树下站立、双眼眨眼时，目光缓慢看向鼠标或手指。
  */
 
-import { CAT_GRAPH, FADE_MS, TENTATIVE_TIMING, nodeById, pickEdge } from './cat-graph.js';
+import { CAT_GRAPH, FADE_MS, TENTATIVE_TIMING, nodeById, pickEdge } from './cat-graph.js?v=split2';
 import {
     GAZE_IDLE_MS,
     eyeCenterOnScreen,
@@ -17,9 +17,12 @@ import {
     lookTarget,
     smoothLook,
     specFor,
-} from './cat-gaze.js';
+} from './cat-gaze.js?v=pixel1';
 
 const el = document.getElementById('cat-layer');
+if (!el) {
+    throw new Error('[cat] 页面上没有 #cat-layer');
+}
 
 /** 和猫页 reachFrame 同一套：连续够三次，第三次最慢，然后停住，不循环。 */
 const REACH_SEQ = [
@@ -231,7 +234,8 @@ let canvasH = 0;
 let canvasDpr = 0;
 
 function fitCanvas() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const phone = Math.min(window.innerWidth, window.innerHeight) <= 500 || window.innerWidth <= 720;
+    const dpr = Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2);
     const w = window.innerWidth;
     const h = window.innerHeight;
     const bw = Math.max(1, Math.round(w * dpr));
@@ -778,6 +782,10 @@ function buildLayers(now) {
 }
 
 function frame(now) {
+    if (document.hidden) {
+        requestAnimationFrame(frame);
+        return;
+    }
     fitCanvas();
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     ctx.imageSmoothingEnabled = false;
@@ -826,7 +834,7 @@ function hitCat(clientX, clientY) {
 function isSceneTarget(target) {
     if (!(target instanceof Element)) return false;
     if (target.closest('#onboarding, #loader, button, label, a, input, textarea')) return false;
-    return !!target.closest('#canvas-container');
+    return !!target.closest('#canvas-container, #guoguo-stage');
 }
 
 const pointers = new Map();
@@ -872,8 +880,7 @@ function armTap(tap) {
     ) {
         armedTap = null;
         clearTapTimer();
-        const edge = pickEdge(node, 'doubleTap', standPhase);
-        if (edge) applyEdge(edge, now);
+        // 树页和果果页已经拆开。双击不再召唤，也不再让猫离开。
         return;
     }
     if (armedTap) fireTap(armedTap);
@@ -992,7 +999,7 @@ loadImages().then(() => {
     if (previewHold) {
         wantSummon = false;
         applyPreview();
-    } else if (wantSummon) {
+    } else if (wantSummon || document.body.dataset.page === 'guoguo') {
         wantSummon = false;
         summon();
     }
