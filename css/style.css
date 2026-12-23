@@ -65,9 +65,8 @@ body {
 .loader-text {
     color: #d4af37;
     font-size: 14px;
-    letter-spacing: 4px;
+    letter-spacing: 2px;
     margin-top: 20px;
-    text-transform: uppercase;
     font-weight: 100;
 }
 
@@ -106,6 +105,17 @@ h1 {
     text-align: center;
     max-width: 100%;
     white-space: nowrap;
+}
+
+.birthday-line {
+    margin: 10px 0 0;
+    color: rgba(252, 238, 167, 0.62);
+    font-family: 'Cinzel', 'Times New Roman', serif;
+    font-size: clamp(13px, 3.4vw, 22px);
+    font-weight: 400;
+    letter-spacing: 0.16em;
+    text-align: center;
+    text-shadow: 0 0 24px rgba(252, 238, 167, 0.28);
 }
 
 /* ============ 控制按钮 ============ */
@@ -331,6 +341,10 @@ input[type='file'] {
 
     h1 {
         letter-spacing: 0.12em;
+    }
+
+    .birthday-line {
+        letter-spacing: 0.1em;
     }
 
     #webcam-wrapper {

@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js?v=split2';
 import { camera, mainGroup, clock } from './scene.js?v=split2';
 import { damp } from './utils.js?v=split2';
-import { focusPhotoLayout, photoTreeScale } from './tree-logic.js?v=pixel6';
+import { focusPhotoLayout } from './tree-logic.js?v=focus2';
 
 /**
  * 复用的临时对象。
@@ -14,10 +14,8 @@ import { focusPhotoLayout, photoTreeScale } from './tree-logic.js?v=pixel6';
  * 一次性对象，GC 压力全浪费在这上面了。
  */
 const _tmpScale = new THREE.Vector3();
-const _tmpTarget = new THREE.Vector3();
 const _invMatrix = new THREE.Matrix4();
 const _focusForward = new THREE.Vector3();
-const _focusWorld = new THREE.Vector3();
 
 /** FOCUS 模式下被选中照片飞到的位置（世界坐标）。每帧按当前镜头重算。 */
 const FOCUS_WORLD_POS = new THREE.Vector3(0, 2, 35);
@@ -180,7 +178,6 @@ export class Particle {
         }
         if (mode === 'SCATTER' && this.type === 'PHOTO') return this.baseScale * 2.5;
         if (mode === 'FOCUS') return isFocused ? focusScale : this.baseScale * 0.8;
-        if (mode === 'TREE' && this.type === 'PHOTO') return photoTreeScale(this.baseScale);
         return this.baseScale;
     }
 }

@@ -18,84 +18,9 @@ export function photoMaxEdge(isTouch) {
     return isTouch ? 512 : 1024;
 }
 
-/** 树上照片显示为当前尺寸的 75%。散开和捏合仍用原来的放大。 */
-export function photoTreeScale(baseScale) {
-    return baseScale * 0.75;
-}
-
-export function pickNearestToCenter(candidates) {
-    if (!candidates || !candidates.length) return null;
-
-    const facing = candidates.filter((item) => item.onScreen && item.facing);
-    const pool = facing.length ? facing : candidates;
-
-    let best = pool[0];
-    let bestD = best.x * best.x + best.y * best.y;
-    for (let i = 1; i < pool.length; i += 1) {
-        const item = pool[i];
-        const d = item.x * item.x + item.y * item.y;
-        if (d < bestD) {
-            best = item;
-            bestD = d;
-        }
-    }
-    return best;
-}
-
-/**
- * 散开摇杆的椭圆行程。
- * 左右可走得更开，上下行程更短，这样手不用抬到画面边缘也能进入快速翻转。
- */
-export const SCATTER_STEER = {
-    radiusX: 0.88,
-    radiusY: 0.44,
-    deadX: 0.18,
-    deadY: 0.09,
-};
-
-export function scatterSteer(handX, handY, options = SCATTER_STEER) {
-    const radiusX = options.radiusX ?? SCATTER_STEER.radiusX;
-    const radiusY = options.radiusY ?? SCATTER_STEER.radiusY;
-    const deadX = options.deadX ?? SCATTER_STEER.deadX;
-    const deadY = options.deadY ?? SCATTER_STEER.deadY;
-
-    const inner = ellipseMag(handX, handY, deadX, deadY);
-    if (inner <= 1) return { x: 0, y: 0 };
-
-    const nx = handX / Math.max(1e-6, radiusX);
-    const ny = handY / Math.max(1e-6, radiusY);
-    const outer = Math.hypot(nx, ny);
-    const nlen = Math.max(1e-6, outer);
-
-    let t = 1;
-    if (outer < 1) {
-        const innerAtOuter = inner / Math.max(outer, 1e-6);
-        t = (inner - 1) / Math.max(1e-6, innerAtOuter - 1);
-        t = Math.max(0, Math.min(1, t));
-    }
-
-    const speed = t * t;
-    return {
-        x: (nx / nlen) * speed,
-        y: (ny / nlen) * speed,
-    };
-}
-
-function ellipseMag(x, y, rx, ry) {
-    return Math.hypot(x / Math.max(1e-6, rx), y / Math.max(1e-6, ry));
-}
-
-/** 把角度收到 (-π, π]，回正时走最短路径。 */
-export function wrapPi(angle) {
-    const twoPi = Math.PI * 2;
-    let wrapped = (angle + Math.PI) % twoPi;
-    if (wrapped < 0) wrapped += twoPi;
-    return wrapped - Math.PI;
-}
-
 /**
  * 捏合照片停在当前镜头正前方，并按屏幕短边收进画面。
- * iPhone 13 竖屏宽度很窄，旧的固定放大倍数会超出左右。
+ * 终点始终在屏幕中心，飞行过程按这个点插值。
  */
 export function focusPhotoLayout({
     width,
@@ -132,6 +57,36 @@ export function focusPhotoLayout({
         scale,
         distance,
     };
+}
+
+export function pickNearestToCenter(candidates) {
+    if (!candidates || !candidates.length) return null;
+
+    const facing = candidates.filter((item) => item.onScreen && item.facing);
+    const pool = facing.length ? facing : candidates;
+
+    let best = pool[0];
+    let bestD = best.x * best.x + best.y * best.y;
+    for (let i = 1; i < pool.length; i += 1) {
+        const item = pool[i];
+        const d = item.x * item.x + item.y * item.y;
+        if (d < bestD) {
+            best = item;
+            bestD = d;
+        }
+    }
+    return best;
+}
+
+export function scatterSteer(handX, handY, deadzone = 0.16) {
+    return { x: axisSteer(handX, deadzone), y: axisSteer(handY, deadzone) };
+}
+
+function axisSteer(value, deadzone) {
+    const mag = Math.abs(value);
+    if (mag <= deadzone) return 0;
+    const t = Math.min(1, (mag - deadzone) / Math.max(1e-6, 1 - deadzone));
+    return Math.sign(value) * t * t;
 }
 
 export function shouldDetectGesture(now, lastDetectAt, intervalMs) {

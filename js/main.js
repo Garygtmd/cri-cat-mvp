@@ -5,11 +5,11 @@ import { CONFIG, STATE, applyQuality, treeControlsLocked } from './config.js?v=s
 import { initScene, composer, controls, mainGroup, clock } from './scene.js?v=split2';
 import { createTree, createDust, updateStar } from './tree.js?v=split2';
 import { createSnow, updateSnow } from './snow.js?v=split2';
-import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=pixel6';
-import { updateParticles } from './particle.js?v=pixel6';
-import { initUI, hideLoader, setStatus } from './ui.js?v=ios1';
+import { initPhotos, loadInitialPhotos, pickPhotoNearestCenter } from './photos.js?v=load1';
+import { updateParticles } from './particle.js?v=focus2';
+import { initUI, hideLoader, setStatus } from './ui.js?v=load1';
 import { initDemo, isDemoMode, updateDemo } from './demo.js?v=split2';
-import { scatterSteer, wrapPi } from './tree-logic.js?v=pixel6';
+import { scatterSteer } from './tree-logic.js?v=focus2';
 
 function boot() {
     try {
@@ -27,31 +27,66 @@ function boot() {
         createDust();
         createSnow();
         initPhotos();
-        initUI();
+        initUI(startExperience);
 
-        // 先关转圈，再开渲染。第一帧失败也不能把页面留在 Loading Memories。
-        hideLoader();
         animate();
         loadInitialPhotos();
+        waitForMusicThenReveal();
 
         if (isDemoMode()) return;
         armGestureStart();
     } catch (err) {
         console.error('[tree] 启动失败', err);
-    } finally {
         hideLoader();
     }
 }
 
+function waitForMusicThenReveal() {
+    if (window.__treeMusicReady) {
+        hideLoader();
+        return;
+    }
+    window.addEventListener('tree-music-ready', () => hideLoader(), { once: true });
+}
+
+let gesturesReady = null;
+let experienceStarted = false;
+
 function armGestureStart() {
     const btn = document.getElementById('gesture-start');
-    setStatus('点「开启手势」后才会申请摄像头');
+    setStatus('点教程里的「开始」后才会申请摄像头');
+    // 手势模型等点了开始再加载，避免和音乐、照片抢首次带宽。
+    gesturesReady = null;
 
-    // 先在后台把手势模块拉下来，点击时才能立刻申请摄像头。
-    const gesturesReady = import('./gestures.js?v=ios1')
+    if (!btn) return;
+    btn.addEventListener('click', () => startExperience());
+}
+
+/** 必须在点击回调里同步调用，iOS 才肯弹出摄像头权限并允许播放音乐。 */
+function startExperience() {
+    window.dispatchEvent(new Event('tree-experience-start'));
+
+    const btn = document.getElementById('gesture-start');
+    if (!navigator.mediaDevices?.getUserMedia) {
+        setStatus('此浏览器不支持摄像头 · 鼠标仍可操作');
+        if (btn) btn.hidden = false;
+        return;
+    }
+
+    if (experienceStarted) return;
+    experienceStarted = true;
+
+    const streamPromise = navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+    });
+
+    if (btn) btn.disabled = true;
+    setStatus('正在开启摄像头…');
+
+    const ready = gesturesReady || import('./gestures.js?v=load1')
         .then((mod) => {
             mod.prepareGestures().catch((err) => {
-                console.warn('[tree] 手势模型预加载失败', err);
+                console.warn('[tree] 手势模型加载失败', err);
             });
             return mod;
         })
@@ -59,37 +94,29 @@ function armGestureStart() {
             console.warn('[tree] 手势模块加载失败', err);
             return null;
         });
+    gesturesReady = ready;
 
-    if (!btn) return;
-
-    btn.addEventListener('click', () => {
-        if (!navigator.mediaDevices?.getUserMedia) {
-            setStatus('此浏览器不支持摄像头 · 鼠标仍可操作');
+    ready.then(async (mod) => {
+        if (!mod) {
+            streamPromise.then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => {});
+            setStatus('手势模块加载失败 · 鼠标仍可操作');
+            experienceStarted = false;
+            if (btn) {
+                btn.hidden = false;
+                btn.disabled = false;
+            }
             return;
         }
-
-        // 必须在点击回调里同步发起，iOS 才肯弹出摄像头权限。
-        const streamPromise = navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
-        });
-
-        btn.disabled = true;
-        setStatus('正在开启摄像头…');
-
-        gesturesReady.then(async (mod) => {
-            if (!mod) {
-                streamPromise.then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => {});
-                setStatus('手势模块加载失败 · 鼠标仍可操作');
-                btn.disabled = false;
-                return;
-            }
-            const ok = await mod.startGesturesFromUser(streamPromise);
-            if (ok) {
-                btn.hidden = true;
-                return;
-            }
+        const ok = await mod.startGesturesFromUser(streamPromise);
+        if (ok) {
+            if (btn) btn.hidden = true;
+            return;
+        }
+        experienceStarted = false;
+        if (btn) {
+            btn.hidden = false;
             btn.disabled = false;
-        });
+        }
     });
 }
 
@@ -131,15 +158,15 @@ function syncTreeControls() {
 /** 手势散开时由手的位置驱动旋转，否则缓慢自转。 */
 function updateRotation(dt) {
     if (!treeControlsLocked() && STATE.mode === 'SCATTER' && STATE.hand.detected) {
-        // 张开手掌后按椭圆摇杆转：斜向也能翻，停在外圈就继续转，回到中间停下。
+        // 张开手掌后按摇杆转：手停在边缘就继续转，回到中间停下，再拨可以接着翻。
         const steer = scatterSteer(STATE.hand.x, STATE.hand.y);
         STATE.rotation.y += steer.x * 1.8 * dt;
-        STATE.rotation.x += steer.y * 1.6 * dt;
+        STATE.rotation.x += steer.y * 0.7 * dt;
+        STATE.rotation.x = Math.max(-0.45, Math.min(0.45, STATE.rotation.x));
     } else if (!STATE.userControllingCamera) {
         const spin = STATE.mode === 'TREE' ? 0.3 : 0.1;
         STATE.rotation.y += spin * dt;
         if (STATE.mode === 'TREE') {
-            STATE.rotation.x = wrapPi(STATE.rotation.x);
             STATE.rotation.x += (0 - STATE.rotation.x) * 2.0 * dt;
         }
     }

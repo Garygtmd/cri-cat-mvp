@@ -2,11 +2,12 @@
  * 照片：加载、做成金框拍立得、沿树身螺旋排布。
  */
 import * as THREE from 'three';
-import { CONFIG } from './config.js?v=split2';
-import { camera, mainGroup } from './scene.js?v=split2';
-import { Particle, particleSystem } from './particle.js?v=pixel6';
+import { CONFIG, STATE, treeControlsLocked } from './config.js?v=split2';
+import { camera, mainGroup, renderer } from './scene.js?v=split2';
+import { Particle, particleSystem } from './particle.js?v=focus2';
 import { createPlaceholderTexture } from './utils.js?v=split2';
-import { fitPhotoSize, photoMaxEdge, pickNearestToCenter } from './tree-logic.js?v=pixel6';
+import { fitPhotoSize, photoMaxEdge, pickNearestToCenter } from './tree-logic.js?v=focus2';
+import { isDemoMode } from './demo.js?v=split2';
 
 /**
  * 黄金角。照片沿螺旋排布时只按高度算角度会退化：
@@ -24,19 +25,51 @@ const _worldPos = new THREE.Vector3();
 const _ndc = new THREE.Vector3();
 const _toCamera = new THREE.Vector3();
 const _worldNormal = new THREE.Vector3();
+const _raycaster = new THREE.Raycaster();
+const _pointer = new THREE.Vector2();
+let photoClickBound = false;
 
 // 框体几何/材质共享，每张照片只新建一个平面
 const FRAME_GEO = new THREE.BoxGeometry(1.4, 1.4, 0.05);
 const FRAME_MAT = new THREE.MeshStandardMaterial({
     color: CONFIG.colors.champagneGold,
     metalness: 1.0,
-    roughness: 0.1,
+    roughness: 0.52,
+    envMapIntensity: 0.38,
 });
+
+/** 照片高光先压一档，再交给全场曝光，避免白底图和金框一起过亮。 */
+function createPhotoMaterial(texture) {
+    const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        side: THREE.DoubleSide,
+    });
+    material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <tonemapping_fragment>',
+            `
+            {
+                vec3 photoColor = gl_FragColor.rgb;
+                float luma = dot(photoColor, vec3(0.2126, 0.7152, 0.0722));
+                float knee = 0.52;
+                float rolled = luma <= knee
+                    ? luma
+                    : knee + (1.0 - knee) * (1.0 - exp(-(luma - knee) * 1.85));
+                gl_FragColor.rgb = photoColor * (rolled / max(luma, 1e-5));
+            }
+            #include <tonemapping_fragment>
+            `
+        );
+    };
+    material.customProgramCacheKey = () => 'photo-highlight-roll-v1';
+    return material;
+}
 
 let layoutQueued = false;
 
 export function initPhotos() {
     mainGroup.add(photoMeshGroup);
+    bindPhotoClick();
 }
 
 export function photoCount() {
@@ -50,13 +83,33 @@ export function photoCount() {
  * 400 个 404，控制台和 Network 面板直接被刷满。现在改成读一个可选的
  * manifest.json：文件不存在就静默回退到示例图。
  */
+function setLoaderText(text) {
+    const el = document.querySelector('#loader .loader-text');
+    if (el) el.textContent = text;
+}
+
+function waitForMusicReady() {
+    if (window.__treeMusicReady) return Promise.resolve();
+    return new Promise((resolve) => {
+        const done = () => resolve();
+        window.addEventListener('tree-music-ready', done, { once: true });
+        setTimeout(done, 20000);
+    });
+}
+
 export async function loadInitialPhotos() {
+    await waitForMusicReady();
     const local = await readManifest();
 
     if (local.length) {
-        await Promise.all(local.map((name) => loadPhoto(`./images/${name}`)));
+        for (let i = 0; i < local.length; i += 1) {
+            setLoaderText(`照片 ${i + 1}/${local.length}`);
+            await loadTreePhoto(local[i]);
+        }
     } else {
-        await Promise.all(CONFIG.preload.fallbackImages.map((url) => loadPhoto(url)));
+        for (const url of CONFIG.preload.fallbackImages) {
+            await loadPhoto(url);
+        }
     }
 
     // 一张都没加载成功（离线、或者外链图床挂了）就用本地生成的占位图兜底
@@ -66,6 +119,12 @@ export async function loadInitialPhotos() {
             addPhotoToScene(fitTexture(createPlaceholderTexture(i), currentPhotoMaxEdge()));
         }
     }
+}
+
+async function loadTreePhoto(name) {
+    const thumbOk = await loadPhoto(`./images/thumbs/${name}`, name);
+    if (thumbOk) return true;
+    return loadPhoto(`./images/${name}`, name);
 }
 
 async function readManifest() {
@@ -81,13 +140,13 @@ async function readManifest() {
 }
 
 /** 加载一张图；无论成功失败都 resolve，这样调用方可以等「全部尝试完毕」。 */
-function loadPhoto(url) {
+function loadPhoto(url, fileName = '') {
     return new Promise((resolve) => {
         textureLoader.load(
             url,
             (texture) => {
-                addPhotoToScene(fitTexture(texture, currentPhotoMaxEdge()));
-                resolve(true);
+                const groupAdded = addPhotoToScene(fitTexture(texture, currentPhotoMaxEdge()), fileName);
+                resolve(!!groupAdded);
             },
             undefined,
             () => {
@@ -98,7 +157,7 @@ function loadPhoto(url) {
     });
 }
 
-export function addPhotoToScene(texture) {
+export function addPhotoToScene(texture, fileName = '') {
     if (photoCount() >= CONFIG.photos.maxCount) {
         texture.dispose();
         return false;
@@ -118,7 +177,7 @@ export function addPhotoToScene(texture) {
 
     const photo = new THREE.Mesh(
         new THREE.PlaneGeometry(width, height),
-        new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide })
+        createPhotoMaterial(texture)
     );
     photo.position.z = 0.04;
 
@@ -126,8 +185,10 @@ export function addPhotoToScene(texture) {
     group.add(frame, photo);
     group.scale.setScalar(PHOTO_TREE_SCALE);
     group.userData.photoMesh = photo;
+    group.userData.photoFile = fileName;
     group.userData.sourceImage = texture.userData.sourceImage || texture.image || null;
     group.userData.textureEdge = Math.max(texture.image?.width || 0, texture.image?.height || 0);
+    group.userData.focusLoading = false;
 
     photoMeshGroup.add(group);
     particleSystem.push(new Particle(group, 'PHOTO'));
@@ -248,6 +309,59 @@ function fitTexture(texture, maxEdge) {
     }
 }
 
+/**
+ * 监测不到手时，点击照片飞出展示。
+ * 拖拽旋转不算点击；已经放大时再点空白处回到树上。
+ */
+function bindPhotoClick() {
+    const canvas = renderer?.domElement;
+    if (!canvas || photoClickBound) return;
+    photoClickBound = true;
+
+    let down = null;
+    canvas.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        down = { x: e.clientX, y: e.clientY };
+    });
+    canvas.addEventListener('pointerup', (e) => {
+        if (!down) return;
+        const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+        down = null;
+        if (moved > 10) return;
+        if (STATE.hand.detected || treeControlsLocked() || isDemoMode()) return;
+
+        const onboarding = document.getElementById('onboarding');
+        if (onboarding && !onboarding.hidden) return;
+
+        const rect = canvas.getBoundingClientRect();
+        _pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        _pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        _raycaster.setFromCamera(_pointer, camera);
+
+        const hits = _raycaster.intersectObjects(photoMeshGroup.children, true);
+        const group = hits.length ? findPhotoGroup(hits[0].object) : null;
+        if (group) {
+            STATE.mode = 'FOCUS';
+            STATE.focusTarget = group;
+            ensureFocusTexture(group);
+            return;
+        }
+        if (STATE.mode === 'FOCUS') {
+            STATE.mode = 'TREE';
+            STATE.focusTarget = null;
+        }
+    });
+}
+
+function findPhotoGroup(object) {
+    let current = object;
+    while (current) {
+        if (current.parent === photoMeshGroup) return current;
+        current = current.parent;
+    }
+    return null;
+}
+
 /** 捏合或演示进入看照片时，换成离屏幕中心最近的一张。 */
 export function pickPhotoNearestCenter() {
     if (!camera) return null;
@@ -272,9 +386,8 @@ export function pickPhotoNearestCenter() {
     return best ? best.mesh : null;
 }
 
-function ensureFocusTexture(group) {
+function applyFocusTexture(group, source) {
     const photo = group.userData.photoMesh;
-    const source = group.userData.sourceImage;
     if (!photo || !source || !source.width) return;
     if ((group.userData.textureEdge || 0) >= Math.min(FOCUS_MAX_EDGE, Math.max(source.width, source.height))) {
         return;
@@ -296,5 +409,28 @@ function ensureFocusTexture(group) {
     photo.material.map = next;
     photo.material.needsUpdate = true;
     if (prev) prev.dispose();
+    group.userData.sourceImage = source;
     group.userData.textureEdge = Math.max(size.width, size.height);
+}
+
+function ensureFocusTexture(group) {
+    const fileName = group.userData.photoFile;
+    if (fileName && !group.userData.focusLoading) {
+        group.userData.focusLoading = true;
+        textureLoader.load(
+            `./images/${fileName}`,
+            (texture) => {
+                texture.colorSpace = THREE.SRGBColorSpace;
+                applyFocusTexture(group, texture.image);
+                texture.dispose();
+            },
+            undefined,
+            () => {
+                group.userData.focusLoading = false;
+                applyFocusTexture(group, group.userData.sourceImage);
+            }
+        );
+        return;
+    }
+    applyFocusTexture(group, group.userData.sourceImage);
 }

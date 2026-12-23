@@ -1,16 +1,33 @@
 /**
- * 本地示例音乐。打开页面就尝试播放并循环。
- * 浏览器拦住时，第一次点击、触摸或按键再开始播放。
+ * 本地音乐。先把整首下载完，再开始循环播放。
+ * 曲目来自 audio/current.json，由上传页写入。
+ * 树页等教程「开始」后再播；果果页仍等第一次点击。
  * 页面上不再放播放按钮。
  * 不碰照片、旋转、手势和猫。
  */
 const audio = document.getElementById('sample-music');
 
+function setLoaderText(text) {
+    const el = document.querySelector('#loader .loader-text');
+    if (el) el.textContent = text;
+}
+
+function markMusicReady() {
+    if (window.__treeMusicReady) return;
+    window.__treeMusicReady = true;
+    window.dispatchEvent(new Event('tree-music-ready'));
+}
+
 if (audio) {
     audio.loop = true;
-    audio.autoplay = true;
+    audio.autoplay = false;
+    audio.preload = 'auto';
 
+    const isTreePage = document.body?.dataset?.page === 'tree';
     let unlockArmed = false;
+    let userUnlocked = false;
+    let readyToPlay = false;
+    let objectUrl = null;
     const unlockEvents = ['pointerdown', 'click', 'touchstart', 'keydown'];
 
     function disarmUnlock() {
@@ -29,13 +46,15 @@ if (audio) {
         }
     }
 
-    function startFromGesture() {
+    function startPlayback() {
+        if (!readyToPlay) return;
         const playPromise = audio.play();
         if (playPromise && typeof playPromise.then === 'function') {
             playPromise.then(() => {
                 disarmUnlock();
             }).catch((err) => {
-                console.error('[scene] 示例音乐没能开始播放', err);
+                console.info('[scene] 音乐还在等一次点击后再播放', err);
+                armUnlock();
             });
             return;
         }
@@ -43,25 +62,105 @@ if (audio) {
     }
 
     function onUnlock() {
+        userUnlocked = true;
         if (!audio.paused) {
             disarmUnlock();
             return;
         }
-        startFromGesture();
+        startPlayback();
+    }
+
+    function onExperienceStart() {
+        userUnlocked = true;
+        startPlayback();
+    }
+
+    function waitUntilFullyLoaded() {
+        if (audio.readyState >= HTMLMediaElement.HAVE_ENOUGH_DATA) {
+            return Promise.resolve();
+        }
+        return new Promise((resolve, reject) => {
+            const onReady = () => {
+                cleanup();
+                resolve();
+            };
+            const onError = () => {
+                cleanup();
+                reject(audio.error || new Error('audio load failed'));
+            };
+            const cleanup = () => {
+                audio.removeEventListener('canplaythrough', onReady);
+                audio.removeEventListener('error', onError);
+            };
+            audio.addEventListener('canplaythrough', onReady, { once: true });
+            audio.addEventListener('error', onError, { once: true });
+        });
     }
 
     audio.addEventListener('play', () => {
         disarmUnlock();
     });
 
-    const bootPlay = audio.play();
-    if (bootPlay && typeof bootPlay.then === 'function') {
-        bootPlay.then(() => {
-            disarmUnlock();
-        }).catch(() => {
-            armUnlock();
-        });
-    } else if (audio.paused) {
-        armUnlock();
+    async function resolveSrc() {
+        try {
+            const res = await fetch('./audio/current.json', { cache: 'no-cache' });
+            if (!res.ok) return '';
+            const data = await res.json();
+            return data && typeof data.src === 'string' ? data.src : '';
+        } catch (err) {
+            console.info('[scene] 还没有可播放的音乐', err);
+            return '';
+        }
     }
+
+    async function boot() {
+        if (isTreePage) {
+            window.addEventListener('tree-experience-start', onExperienceStart);
+            setLoaderText('正在准备音乐');
+        } else {
+            armUnlock();
+        }
+
+        const src = await resolveSrc();
+        if (!src) {
+            markMusicReady();
+            return;
+        }
+
+        try {
+            const res = await fetch(src, { cache: 'force-cache' });
+            if (!res.ok) throw new Error('audio http ' + res.status);
+            const blob = await res.blob();
+            objectUrl = URL.createObjectURL(blob);
+            audio.src = objectUrl;
+        } catch (err) {
+            console.warn('[scene] 整首下载失败，改回直接加载', err);
+            audio.src = src;
+        }
+
+        audio.load();
+        try {
+            await waitUntilFullyLoaded();
+        } catch (err) {
+            console.error('[scene] 音乐没能加载完', err);
+            markMusicReady();
+            return;
+        }
+
+        readyToPlay = true;
+        markMusicReady();
+        if (userUnlocked) startPlayback();
+        else if (!isTreePage) {
+            startPlayback();
+            if (audio.paused) armUnlock();
+        }
+    }
+
+    boot();
+
+    window.addEventListener('pagehide', () => {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+    });
+} else {
+    markMusicReady();
 }
