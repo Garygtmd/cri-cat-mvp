@@ -10,3 +10,6 @@ Thumbs.db
 
 # Node
 node_modules/
+
+images-original/
+audio/theme-original.m4a
